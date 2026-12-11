@@ -1,1 +1,1 @@
-{"start":"0","next":"1048576","batch":{"transitions":15,"stuck":8151,"running":7737,"rejected":10,"lastState":2,"experiments":15902,"accepted":4}}
+{"start":"1048576","next":"2097152","batch":{"transitions":22,"stuck":7715,"running":7700,"rejected":11,"lastState":2,"experiments":15432,"accepted":6}}

@@ -1,0 +1,15 @@
+name: Verificar la búsqueda
+description: Compila los ejecutables Lean y comprueba el verificador de certificados y el planificador.
+runs:
+  using: composite
+  steps:
+    - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+      with:
+        auto-config: 'false'
+        build: 'true'
+        use-github-cache: 'false'
+    - name: Probar el verificador y el planificador
+      shell: bash
+      run: |
+        lake env .lake/build/bin/checkcert --self-test
+        lake env python3 -m unittest discover -s tests -v

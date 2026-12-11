@@ -1,0 +1,265 @@
+"""Resumable Levin search over programs producing SatSearch.Certificate bitstrings.
+
+The tape machine below adapts Polylog's BrainfuckExecution (MIT, 2022):
+https://github.com/polylog-cs/universal-search/blob/db3df1526133064c6ccbed1870e024d8f7c779c7/code/universal_search.py
+The copyright and permission notice are in licenses/polylog-universal-search.txt.
+"""
+
+import argparse
+from dataclasses import asdict, dataclass, field
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from proofshape import may_be_candidate
+
+
+ROOT = Path(__file__).resolve().parent
+CHECKER = ROOT / ".lake/build/bin/checkcert"
+ALPHABET = "><+-.,[]"
+VM_CHUNK = 4096
+SCHEMA = 1
+
+
+def code_length(index):
+    """Length of the Elias gamma code of index+1."""
+    return 2 * ((index + 1).bit_length() - 1) + 1
+
+
+def phase_count(phase):
+    return (1 << ((phase + 1) // 2)) - 1
+
+
+def fuel(phase, index):
+    return 1 << (phase - code_length(index))
+
+
+def program_bits(index):
+    """Shortlex: empty, 0, 1, 00, 01, ... . The gamma prefix is implicit."""
+    return bin(index + 1)[3:]
+
+
+def compile_generator(bits):
+    if len(bits) % 3:
+        return None
+    program = "".join(ALPHABET[int(bits[i:i + 3], 2)] for i in range(0, len(bits), 3))
+    stack = []
+    jumps = {}
+    for pc, cmd in enumerate(program):
+        if cmd == "[":
+            stack.append(pc)
+        elif cmd == "]":
+            if not stack:
+                return None
+            start = stack.pop()
+            jumps[start] = pc
+            jumps[pc] = start
+    return None if stack else (program, jumps)
+
+
+@dataclass
+class Execution:
+    pc: int = 0
+    pointer: int = 0
+    cells: dict = field(default_factory=dict)
+    output: list = field(default_factory=list)
+    spent: int = 0
+
+    @classmethod
+    def restore(cls, saved):
+        if saved is None:
+            return cls()
+        # JSON object keys are strings even for tape positions.
+        return cls(**{**saved, "cells": {int(k): v for k, v in saved["cells"].items()}})
+
+    def advance(self, program, jumps, count):
+        for _ in range(count):
+            if self.pc == len(program):
+                return
+            cmd = program[self.pc]
+            value = self.cells.get(self.pointer, 0)
+            if cmd == ">":
+                self.pointer += 1
+            elif cmd == "<":
+                self.pointer -= 1
+            elif cmd in "+-,":
+                delta = 1 if cmd == "+" else -1
+                value = 0 if cmd == "," else (value + delta) % 256
+                if value:
+                    self.cells[self.pointer] = value
+                else:
+                    self.cells.pop(self.pointer, None)
+            elif cmd == ".":
+                self.output.append("1" if value % 2 else "0")
+            elif (cmd == "[" and value == 0) or (cmd == "]" and value != 0):
+                self.pc = jumps[self.pc]
+            self.pc += 1
+            self.spent += 1
+
+
+@dataclass
+class Cursor:
+    schema: int = SCHEMA
+    phase: int = 1
+    index: int = 0
+    execution: dict | None = None
+    kernel_retry: bool = False
+    wall_timeouts: int = 0
+
+    def advance(self):
+        self.execution = None
+        self.kernel_retry = False
+        self.index += 1
+        if self.index == phase_count(self.phase):
+            self.phase += 1
+            self.index = 0
+
+
+def write_json(path, obj):
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf8") as file:
+        json.dump(obj, file, separators=(",", ":"))
+        file.write("\n")
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(tmp, path)
+
+
+def verify(bits, budget, deadline):
+    timeout = None if deadline is None else max(0, deadline - time.monotonic())
+    result = subprocess.run(
+        [CHECKER, str(budget)], input=bits + "\n", cwd=ROOT, text=True,
+        stdout=subprocess.PIPE, timeout=timeout, check=False,
+    )
+    if result.returncode not in (0, 1, 2):
+        raise RuntimeError(f"Lean checker failed with exit status {result.returncode}")
+    return result.stdout if result.returncode == 0 else None
+
+
+def generate(cursor, allowance, deadline, checkpoint):
+    """Return (candidate or None, remaining verifier fuel, generation interrupted)."""
+    payload = program_bits(cursor.index)
+    if payload.startswith("0"):
+        # A literal producer emits one bit per step.
+        bits = payload[1:]
+        return bits, allowance - len(bits), False
+    if not payload:
+        return None, 0, False
+    compiled = compile_generator(payload[1:])
+    if compiled is None:
+        return None, 0, False
+    program, jumps = compiled
+    vm = Execution.restore(cursor.execution)
+    while vm.pc < len(program) and vm.spent < allowance:
+        vm.advance(program, jumps, min(VM_CHUNK, allowance - vm.spent))
+        if deadline is not None and time.monotonic() >= deadline:
+            cursor.execution = asdict(vm)
+            return None, 0, True
+        checkpoint(vm)
+    if vm.pc < len(program):
+        return None, 0, False
+    # Retain finished generator state if an external timeout interrupts verification.
+    if vm.output:
+        cursor.execution = asdict(vm)
+    return "".join(vm.output), allowance - vm.spent, False
+
+
+def search(directory, steps, seconds):
+    state = directory / "cursor.json"
+    witness = directory / "found.json"
+    deadline = None if seconds is None else time.monotonic() + seconds
+    if witness.exists():
+        found = json.loads(witness.read_text())
+        if verify(found["bits"], found["checker_fuel"], deadline) is None:
+            raise RuntimeError("saved certificate failed re-verification")
+        print(f"Lean verified the saved certificate in {witness}")
+        return
+    if state.exists():
+        saved = json.loads(state.read_text())
+        if set(saved) != set(Cursor.__dataclass_fields__):
+            raise ValueError("incomplete or unsupported cursor")
+        cursor = Cursor(**saved)
+    else:
+        cursor = Cursor()
+    if (cursor.schema != SCHEMA or cursor.phase < 1
+            or not 0 <= cursor.index < phase_count(cursor.phase)):
+        raise ValueError("unsupported or invalid cursor")
+    last_save = time.monotonic()
+
+    def checkpoint(vm=None):
+        nonlocal last_save
+        if time.monotonic() - last_save >= 5:
+            if vm is not None:
+                cursor.execution = asdict(vm)
+            write_json(state, asdict(cursor))
+            last_save = time.monotonic()
+
+    completed = 0
+    while steps is None or completed < steps:
+        if deadline is not None and time.monotonic() >= deadline:
+            break
+        allocation = fuel(cursor.phase, cursor.index)
+        bits, remaining, interrupted = generate(cursor, allocation, deadline, checkpoint)
+        if interrupted:
+            break
+        if bits is not None and remaining > 0 and may_be_candidate(bits):
+            # Even an infrastructure failure must leave this ticket replayable.
+            write_json(state, asdict(cursor))
+            try:
+                accepted = verify(bits, remaining, deadline)
+            except subprocess.TimeoutExpired:
+                cursor.wall_timeouts += 1
+                if cursor.kernel_retry:
+                    # This ticket already had a fresh batch. It recurs in every
+                    # later phase. A slow proof cannot block all other candidates.
+                    cursor.advance()
+                else:
+                    cursor.kernel_retry = True
+                break
+            if accepted is not None:
+                write_json(witness, {"schema": SCHEMA, "phase": cursor.phase,
+                                     "index": cursor.index, "checker_fuel": remaining,
+                                     "bits": bits, "decoded": accepted})
+                print(f"Lean verified a certificate in {witness}")
+                return
+        completed += 1
+        cursor.advance()
+        checkpoint()
+    write_json(state, asdict(cursor))
+    print(f"Completed {completed} tickets. Next phase {cursor.phase}, index {cursor.index}. "
+          f"External checker timeouts so far: {cursor.wall_timeouts}.")
+
+
+def positive(text):
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--state-dir", required=True, type=Path)
+    parser.add_argument("--steps", type=positive, help="maximum completed tickets in the batch")
+    parser.add_argument("--seconds", type=positive, help="wall-clock batch limit")
+    args = parser.parse_args()
+    if not CHECKER.is_file():
+        parser.error("build the checker with lake build first")
+    args.state_dir.mkdir(parents=True, exist_ok=True)
+    # Lock the directory itself so no persistent lock file enters Git.
+    fd = os.open(args.state_dir, os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        search(args.state_dir, args.steps, args.seconds)
+    finally:
+        os.close(fd)
+
+
+if __name__ == "__main__":
+    if hasattr(sys, "set_int_max_str_digits"):
+        sys.set_int_max_str_digits(0)
+    main()

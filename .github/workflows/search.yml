@@ -31,22 +31,26 @@ jobs:
   search:
     if: github.event_name == 'schedule' || (github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 360
     concurrency:
       group: levin-progress
       cancel-in-progress: false
     permissions:
       contents: write
     steps:
+      - name: Reservar cinco minutos para el guardado final y el cierre
+        run: echo "SEARCH_DEADLINE=$(( $(date +%s) + 355 * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: ./.github/actions/verify
       - name: Reanudar y guardar el progreso
-        run: bash .github/scripts/batch.sh
+        run: lake env bash .github/scripts/batch.sh
       - name: Conservar el lote si falla la publicación
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: progreso-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/levin-progress/runs/
+          path: |
+            ${{ runner.temp }}/sat-search-live/*.json
+            ${{ runner.temp }}/levin-progress/runs/
           if-no-files-found: ignore
           retention-days: 7

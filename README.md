@@ -1,5 +1,16 @@
 # Búsqueda de una máquina multicinta que decida SAT en tiempo lineal
 
+<!-- sat-search-status:start -->
+## Estado de la búsqueda
+
+Hasta esta instantánea, la búsqueda de esta versión sigue sin certificado.
+
+- Búsqueda de Levin en la fase **50**, índice **4505195**.
+- El explorador de máquinas multicinta seguirá en el índice **15643705344**.
+- Último punto de guardado el 2026-12-11 05:48:05 UTC. [Abrir la instantánea](https://github.com/PolloXDDD/linear-pequalnp-finder/tree/ff2bfa9f6d1dcf2df5702d4f0ca15352bf626a3a/runs/b7bd68ecc531279809dd00745d10d6419f22079990408b7dc88cbaad88002b77)
+
+<!-- sat-search-status:end -->
+
 El objetivo es obtener una tabla de transiciones concreta, una constante natural `C` y una prueba verificable en Lean 4. La prueba tiene que cubrir **todas las entradas binarias**. En una palabra de longitud `n`, la máquina debe detenerse en como máximo `C × (n + 1)` transiciones y aceptar exactamente cuando la palabra codifica una fórmula CNF satisfacible. Encontrar esa máquina implicaría **P = NP**. La búsqueda puede continuar sin encontrarla.
 
 ## Qué se ejecuta
@@ -14,9 +25,13 @@ Cada cláusula empieza por `100`. Cada literal lleva el signo `010` (positivo) o
 
 ## GitHub Actions y reanudación
 
-El flujo se programa diariamente a las **01:23 UTC** y admite ejecución manual. Cada trabajo de búsqueda tiene un límite de seis horas. El plazo de cómputo termina 5 h 55 min después del primer paso e incluye la preparación de Lean. Durante el tiempo restante, el explorador de máquinas y el buscador de certificados trabajan en paralelo. El buscador puede emplear todo ese tiempo en los turnos que alcance. Una prueba aceptada termina la sesión antes. [Límite de los runners alojados por GitHub](https://docs.github.com/en/actions/reference/limits)
+Cada seis horas GitHub programa una búsqueda independiente, a las **01:23, 07:23, 13:23 y 19:23 UTC**. También se puede iniciar manualmente. Si la sesión anterior sigue activa, GitHub deja la siguiente en espera y ambas usan el progreso guardado. Cada trabajo de búsqueda tiene un límite de seis horas. El plazo de cómputo termina 5 h 55 min después del primer paso e incluye la preparación de Lean. Durante el tiempo restante, el explorador de máquinas y el buscador de certificados trabajan en paralelo. El buscador puede emplear todo ese tiempo en los turnos que alcance. Una prueba aceptada termina la sesión antes. El intervalo real entre sesiones depende de la hora de inicio y de la cola de GitHub. [Límite de los runners alojados por GitHub](https://docs.github.com/en/actions/reference/limits)
 
-El flujo publica el primer avance después de aproximadamente un minuto y guarda los dos cursores cada cinco minutos en la rama `levin-progress`. Al terminar publica un último avance. El resumen de la ejecución enlaza esa instantánea. La carpeta `runs/<huella>` mantiene los cursores correspondientes a una versión del código y del verificador. Los lotes de una misma versión retoman esos cursores. [Ejecuciones](https://github.com/PolloXDDD/A/actions/workflows/search.yml) · [Progreso guardado](https://github.com/PolloXDDD/A/tree/levin-progress)
+La portada de `main` muestra el último avance disponible. Se actualiza cada media hora y cuando termina una ejecución de búsqueda. Si aparece un candidato, el publicador vuelve a comprobar la prueba con Lean y enlaza la máquina, la constante y los bits del certificado desde la portada. [Publicación del progreso](https://github.com/PolloXDDD/linear-pequalnp-finder/actions/workflows/progreso.yml)
+
+El flujo publica el primer avance después de aproximadamente un minuto y guarda los dos cursores cada cinco minutos en la rama `levin-progress`. Al terminar publica un último avance. El resumen de la ejecución enlaza esa instantánea. La carpeta `runs/<huella>` mantiene los cursores correspondientes a una versión del código y del verificador. Los lotes de una misma versión retoman esos cursores. [Ejecuciones](https://github.com/PolloXDDD/linear-pequalnp-finder/actions/workflows/search.yml) · [Progreso guardado](https://github.com/PolloXDDD/linear-pequalnp-finder/tree/levin-progress)
+
+El límite de 35 días de GitHub se aplica a cada ejecución de un flujo. El progreso acumulado en Git pasa de una ejecución a la siguiente. [Límites de GitHub Actions](https://docs.github.com/en/actions/reference/limits)
 
 La enumeración carece de fase final. Su avance real depende de que Actions siga habilitado, disponga de recursos y publique cada lote. GitHub puede retrasar ejecuciones programadas y deshabilitar la programación de repositorios públicos tras 60 días sin actividad. Para un certificado cuya comprobación necesita más tiempo o memoria que un trabajo alojado, hace falta reanudar la búsqueda en un equipo con esos recursos. También es necesario que la demostración sea expresable en el lenguaje de certificados admitido. [Condiciones de los eventos programados](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 

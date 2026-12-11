@@ -18,7 +18,7 @@ fi
 
 # A change to candidate semantics, kernel version, or executable code starts a
 # separate sequence; reverting to an older version resumes its own sequence.
-version=$(git ls-files --stage -z -- . ':(exclude)*.md' ':(exclude).github/**' | sha256sum | cut -d' ' -f1)
+version=$(bash .github/scripts/fingerprint.sh)
 run="$progress/runs/$version"
 live="$RUNNER_TEMP/sat-search-live"
 mkdir -p "$run" "$live"

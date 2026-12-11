@@ -13,3 +13,4 @@ runs:
       run: |
         lake env .lake/build/bin/checkcert --self-test
         lake env python3 -m unittest discover -s tests -v
+        python3 -m unittest discover -s .github/scripts/tests -v

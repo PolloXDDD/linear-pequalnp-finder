@@ -1,0 +1,49 @@
+name: Publicar progreso de SAT
+on:
+  schedule:
+    - cron: '11,41 * * * *'
+  workflow_run:
+    workflows: ['Búsqueda de SAT']
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  publicar:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main' &&
+        contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event.workflow_run.event)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    concurrency:
+      group: publicar-progreso-sat
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: main
+      - name: Fijar la instantánea de progreso
+        id: snapshot
+        run: bash .github/scripts/publish-status.sh snapshot
+      - name: Preparar Lean si hay un certificado que comprobar
+        if: steps.snapshot.outputs.certificate == 'true'
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1.7.1
+        with:
+          auto-config: 'false'
+          build: 'false'
+          test: 'false'
+          lint: 'false'
+          use-github-cache: 'false'
+          use-mathlib-cache: 'false'
+      - name: Actualizar el informe en main
+        env:
+          PROGRESS_SHA: ${{ steps.snapshot.outputs.sha }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bash .github/scripts/publish-status.sh

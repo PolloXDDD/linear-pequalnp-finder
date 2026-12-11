@@ -1,7 +1,7 @@
 name: Publicar progreso de SAT
 on:
   schedule:
-    - cron: '11,41 * * * *'
+    - cron: '11-59/30 * * * *'
   workflow_run:
     workflows: ['Búsqueda de SAT']
     types: [completed]

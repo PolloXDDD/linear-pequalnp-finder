@@ -58,6 +58,7 @@ if ((remaining <= 0 || interval <= 0)); then
   exit 1
 fi
 next_save=$((now + (interval < 60 ? interval : 60)))
+next_report=$next_save
 export PYTHONINTMAXSTRDIGITS=0
 python3 search.py --state-dir "$live" --seconds "$remaining" &
 search_pid=$!
@@ -79,6 +80,14 @@ PY
   now=$(date +%s)
   if ((now >= next_save)); then
     publish
+    if ((now >= next_report)); then
+      # Dispatch only the reporter. The independent six-hour search uses cron.
+      if gh workflow run progreso.yml --repo "$GITHUB_REPOSITORY" --ref main; then
+        next_report=$((now + 1800))
+      else
+        echo '::warning::Se reintentará la actualización de main en el siguiente guardado.'
+      fi
+    fi
     next_save=$((now + interval))
   fi
 done

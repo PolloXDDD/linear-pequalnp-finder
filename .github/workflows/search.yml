@@ -1,7 +1,7 @@
 name: Búsqueda de SAT
 on:
   schedule:
-    - cron: '23 1,7,13,19 * * *'
+    - cron: '23 1-19/6 * * *'
   workflow_dispatch:
   push:
     branches: [main]
@@ -37,12 +37,15 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      actions: write # Dispatch the README publisher after a saved checkpoint.
     steps:
       - name: Reservar cinco minutos para el guardado final y el cierre
         run: echo "SEARCH_DEADLINE=$(( $(date +%s) + 355 * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: ./.github/actions/verify
       - name: Reanudar y guardar el progreso
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: lake env bash .github/scripts/batch.sh
       - name: Conservar el lote si falla la publicación
         if: failure()

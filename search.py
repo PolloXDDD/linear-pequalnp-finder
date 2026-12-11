@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent
 CHECKER = ROOT / ".lake/build/bin/checkcert"
 ALPHABET = "><+-.,[]"
 VM_CHUNK = 4096
+TICKET_CHUNK = 256
 SCHEMA = 1
 
 
@@ -110,10 +111,10 @@ class Cursor:
     kernel_retry: bool = False
     wall_timeouts: int = 0
 
-    def advance(self):
+    def advance(self, count=1):
         self.execution = None
         self.kernel_retry = False
-        self.index += 1
+        self.index += count
         if self.index == phase_count(self.phase):
             self.phase += 1
             self.index = 0
@@ -140,7 +141,7 @@ def verify(bits, budget, deadline):
     return result.stdout if result.returncode == 0 else None
 
 
-def generate(cursor, allowance, deadline, checkpoint):
+def generate(cursor, allowance, deadline, checkpoint, native=None):
     """Return (candidate or None, remaining verifier fuel, generation interrupted)."""
     payload = program_bits(cursor.index)
     if payload.startswith("0"):
@@ -153,9 +154,18 @@ def generate(cursor, allowance, deadline, checkpoint):
     if compiled is None:
         return None, 0, False
     program, jumps = compiled
+    # A previous Python run may have stopped mid-loop on a generator that
+    # has no output instruction. Its ticket cannot yield a certificate.
+    if native is not None and "." not in program:
+        return None, 0, False
     vm = Execution.restore(cursor.execution)
+    compiled_vm = native.prepare(program, jumps) if native is not None else None
     while vm.pc < len(program) and vm.spent < allowance:
-        vm.advance(program, jumps, min(VM_CHUNK, allowance - vm.spent))
+        count = min(VM_CHUNK, allowance - vm.spent)
+        if compiled_vm is None:
+            vm.advance(program, jumps, count)
+        else:
+            compiled_vm.advance(vm, count)
         if deadline is not None and time.monotonic() >= deadline:
             cursor.execution = asdict(vm)
             return None, 0, True
@@ -168,7 +178,7 @@ def generate(cursor, allowance, deadline, checkpoint):
     return "".join(vm.output), allowance - vm.spent, False
 
 
-def search(directory, steps, seconds):
+def search(directory, steps, seconds, native=None):
     state = directory / "cursor.json"
     witness = directory / "found.json"
     deadline = None if seconds is None else time.monotonic() + seconds
@@ -202,8 +212,18 @@ def search(directory, steps, seconds):
     while steps is None or completed < steps:
         if deadline is not None and time.monotonic() >= deadline:
             break
+        if native is not None and cursor.execution is None and not cursor.kernel_retry:
+            limit = min(TICKET_CHUNK, phase_count(cursor.phase) - cursor.index)
+            if steps is not None:
+                limit = min(limit, steps - completed)
+            skipped = native.skip(cursor.phase, cursor.index, limit)
+            if skipped:
+                cursor.advance(skipped)
+                completed += skipped
+                checkpoint()
+                continue
         allocation = fuel(cursor.phase, cursor.index)
-        bits, remaining, interrupted = generate(cursor, allocation, deadline, checkpoint)
+        bits, remaining, interrupted = generate(cursor, allocation, deadline, checkpoint, native)
         if interrupted:
             break
         if bits is not None and remaining > 0 and may_be_candidate(bits):
@@ -246,7 +266,16 @@ def main():
     parser.add_argument("--state-dir", required=True, type=Path)
     parser.add_argument("--steps", type=positive, help="maximum completed tickets in the batch")
     parser.add_argument("--seconds", type=positive, help="wall-clock batch limit")
+    parser.add_argument("--native", action="store_true",
+                        help="accelerate eligible tickets and VM steps with the built C++ library")
     args = parser.parse_args()
+    native = None
+    if args.native:
+        from native.runtime import NativeRuntime
+        try:
+            native = NativeRuntime()
+        except (OSError, AttributeError) as exc:
+            parser.error(f"could not load the native search library: {exc}")
     if not CHECKER.is_file():
         parser.error("build the checker with lake build first")
     args.state_dir.mkdir(parents=True, exist_ok=True)
@@ -254,7 +283,7 @@ def main():
     fd = os.open(args.state_dir, os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        search(args.state_dir, args.steps, args.seconds)
+        search(args.state_dir, args.steps, args.seconds, native)
     finally:
         os.close(fd)
 

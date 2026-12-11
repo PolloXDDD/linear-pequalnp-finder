@@ -8,9 +8,13 @@ runs:
         auto-config: 'false'
         build: 'true'
         use-github-cache: 'false'
+    - name: Compilar los motores de búsqueda C++
+      shell: bash
+      run: make -j2 native
     - name: Probar el verificador y el planificador
       shell: bash
       run: |
+        lake env lean native/Initial.lean
         lake env .lake/build/bin/checkcert --self-test
         lake env python3 -m unittest discover -s tests -v
-        python3 -m unittest discover -s .github/scripts/tests -v
+        lake env python3 -m unittest discover -s .github/scripts/tests -v

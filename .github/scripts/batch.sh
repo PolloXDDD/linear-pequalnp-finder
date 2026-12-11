@@ -49,7 +49,8 @@ if [[ -f "$live/explore.json" ]]; then
   start=$(jq -er '.next | strings | select(test("^(0|[1-9][0-9]*)$"))' "$live/explore.json")
 fi
 initial_start=$start
-count=1048576
+# Amortize the process launch and JSON validation over a native batch.
+count=33554432
 interval=${CHECKPOINT_SECONDS:-300}
 now=$(date +%s)
 remaining=$((SEARCH_DEADLINE - now))
@@ -60,12 +61,12 @@ fi
 next_save=$((now + (interval < 60 ? interval : 60)))
 next_report=$next_save
 export PYTHONINTMAXSTRDIGITS=0
-python3 search.py --state-dir "$live" --seconds "$remaining" &
+python3 search.py --native --state-dir "$live" --seconds "$remaining" &
 search_pid=$!
 trap 'kill "$search_pid" 2>/dev/null || true' EXIT
 
 while [[ ! -f "$live/found.json" ]] && kill -0 "$search_pid" 2>/dev/null && (( $(date +%s) < SEARCH_DEADLINE )); do
-  .lake/build/bin/explore "$start" "$count" > "$live/explore.tmp"
+  .lake/build/bin/explore-cpp "$start" "$count" > "$live/explore.tmp"
   # Keep ordinals as decimal strings, including values beyond machine integers.
   start=$(python3 - "$live/explore.tmp" "$start" "$count" <<'PY'
 import json, sys

@@ -8,6 +8,8 @@ on:
     paths:
       - '**.lean'
       - '**.py'
+      - 'native/**'
+      - 'Makefile'
       - 'lean-toolchain'
       - 'lakefile.toml'
       - 'lake-manifest.json'

@@ -15,9 +15,15 @@ El objetivo es obtener una tabla de transiciones concreta, una constante natural
 
 ## Qué se ejecuta
 
-- **Simulación de máquinas.** El ejecutable `explore` enumera descripciones de máquinas, entradas y presupuestos de pasos. Ejecuta las transiciones según el mismo modelo que usa el certificado. Cada máquina tiene un número finito de cintas, estados y reglas. La enumeración permite que el tamaño de las máquinas crezca sin una cota común. Un lote solo observa prefijos finitos de las ejecuciones. [Modelo](Model.lean) · [Explorador](Explorer.lean)
-- **Búsqueda universal de Levin.** El índice `i` tiene longitud de código gamma `L = 2 floor(log₂(i + 1)) + 1`. En la fase `j ≥ L` recibe `2^(j − L)` unidades de presupuesto. Se prueban tanto descripciones literales de certificados como programas Brainfuck que producen esas descripciones. El verificador comprueba la prueba contra la máquina y la constante incluidas en el propio candidato. Solo una aceptación del núcleo de Lean genera `found.json`. [Planificador](search.py) · [Verificador](Checker.lean) · [Formato del certificado](CERTIFICATES.md)
+- **Simulación de máquinas.** El ejecutable C++20 `explore-cpp` enumera descripciones de máquinas, entradas y presupuestos de pasos. Ejecuta las transiciones según el mismo modelo que usa el certificado. Cada máquina tiene un número finito de cintas, estados y reglas. La enumeración permite que el tamaño de las máquinas crezca sin una cota común. Un lote solo observa prefijos finitos de las ejecuciones. [Modelo](Model.lean) · [Simulador C++](native/explore.cpp) · [Referencia en Lean](Explorer.lean)
+- **Búsqueda universal de Levin.** El índice `i` tiene longitud de código gamma `L = 2 floor(log₂(i + 1)) + 1`. En la fase `j ≥ L` recibe `2^(j − L)` unidades de presupuesto. Se prueban tanto descripciones literales de certificados como programas Brainfuck que producen esas descripciones. El verificador comprueba la prueba contra la máquina y la constante incluidas en el propio candidato. Solo una aceptación del núcleo de Lean genera `found.json`. [Motor C++](native/search.cpp) · [Control y reanudación](search.py) · [Verificador](Checker.lean) · [Formato del certificado](CERTIFICATES.md)
 - **Cobertura.** El teorema `Schedule.coverage` demuestra que para cada índice y cada presupuesto finito existe una fase que se los asigna. La prueba se refiere al planificador matemático. La batería de pruebas contrasta las primeras 16 fases implementadas en Python con el enumerador de Lean. Un presupuesto del buscador cuenta instrucciones del generador y *heartbeats* del núcleo. La cota lineal del certificado cuenta transiciones de la máquina propuesta. [Teorema](Schedule.lean) · [Prueba comparativa](tests/test_reference_schedule.py)
+
+## Motor C++20
+
+GitHub Actions compila los dos motores con optimización `-O3`. C++ procesa bloques de turnos de Levin, interpreta los generadores y simula las máquinas multicinta. Python controla el plazo, guarda el estado de las cintas y pasa los candidatos al verificador. Los índices que exceden el rango nativo se procesan con la implementación de precisión arbitraria en Python o Lean. El formato de los cursores permite continuar las búsquedas iniciadas con la versión anterior.
+
+El motor descarta programas sin salida y bucles simples cuya condición de salida es inalcanzable. Al examinar una descripción, también puede descartar máquinas con constante cero o sin reglas para comenzar con blanco, cero y uno en la primera cinta. Lean demuestra que toda máquina certificada satisface estos dos requisitos. Las pruebas comparan los resultados del motor nativo con las implementaciones de referencia. [Condiciones necesarias](native/Initial.lean) · [Filtro](native/proofshape.hpp) · [Pruebas](.github/scripts/tests/)
 
 ## Modelo de entrada
 
@@ -37,14 +43,17 @@ La enumeración carece de fase final. Su avance real depende de que Actions siga
 
 ## Reproducir localmente
 
-Se requiere Linux, Python 3.10 o posterior y Lean 4.19.0 con Lake. Desde la raíz del repositorio:
+La ejecución local requiere Linux, Make, un compilador C++20, Python 3.10 o posterior y Lean 4.19.0 con Lake. Ejecuta estos comandos desde la raíz del repositorio.
 
 ```sh
 lake build
+make -j2 native
+lake env lean native/Initial.lean
 lake env .lake/build/bin/checkcert --self-test
 lake env python3 -m unittest discover -s tests -v
-.lake/build/bin/explore 0 1048576
-lake env python3 search.py --state-dir /tmp/sat-levin --steps 200000 --seconds 90
+lake env python3 -m unittest discover -s .github/scripts/tests -v
+.lake/build/bin/explore-cpp 0 1048576
+lake env python3 search.py --native --state-dir /tmp/sat-levin --steps 200000 --seconds 90
 ```
 
 Repetir el último comando reanuda el cursor. Si ya existe un certificado en el directorio, el buscador lo vuelve a comprobar. En una máquina propia se pueden omitir los dos límites de lote para continuar hasta encontrar una prueba o interrumpir el proceso.

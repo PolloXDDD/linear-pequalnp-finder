@@ -25,15 +25,23 @@ mkdir -p "$run" "$live"
 for f in cursor.json explore.json found.json; do
   if [[ -f "$run/$f" ]]; then cp "$run/$f" "$live/$f"; fi
 done
+if [[ -f "$run/cursor.json.gz" ]]; then
+  gzip -dc -- "$run/cursor.json.gz" > "$live/cursor.json"
+fi
 git -C "$progress" config user.name 'github-actions[bot]'
 git -C "$progress" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 
 # Both workers replace their JSON atomically. Snapshot their independent cursors
 # in the progress worktree while the certificate checker continues uninterrupted.
 publish() {
-  for f in cursor.json explore.json found.json; do
+  for f in explore.json found.json; do
     if [[ -f "$live/$f" ]]; then cp "$live/$f" "$run/$f"; fi
   done
+  if [[ -f "$live/cursor.json" ]]; then
+    gzip -n -c -- "$live/cursor.json" > "$run/cursor.json.gz.tmp"
+    mv "$run/cursor.json.gz.tmp" "$run/cursor.json.gz"
+    rm -f -- "$run/cursor.json"
+  fi
   git -C "$progress" add -- FORMAT "runs/$version"
   if git -C "$progress" diff --cached --quiet; then return 0; fi
   git -C "$progress" commit -m "Avance de $GITHUB_RUN_ID en $GITHUB_SHA"

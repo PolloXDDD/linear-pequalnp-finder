@@ -55,6 +55,9 @@ render() {
         git show "$PROGRESS_SHA:$path/$file" > "$state/$file"
       fi
     done
+    if git cat-file -e "$PROGRESS_SHA:$path/cursor.json.gz" 2>/dev/null; then
+      git show "$PROGRESS_SHA:$path/cursor.json.gz" | gzip -dc > "$state/cursor.json"
+    fi
   fi
   (cd "$source" && python3 "$report/.github/scripts/render_status.py" "${args[@]}" "$@")
 }

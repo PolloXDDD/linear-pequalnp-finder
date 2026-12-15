@@ -55,7 +55,16 @@ render() {
         git show "$PROGRESS_SHA:$path/$file" > "$state/$file"
       fi
     done
-    if git cat-file -e "$PROGRESS_SHA:$path/cursor.json.gz" 2>/dev/null; then
+    if git cat-file -e "$PROGRESS_SHA:$path/cursor.parts/SHA256SUMS" 2>/dev/null; then
+      mkdir -p "$state/cursor.parts"
+      git show "$PROGRESS_SHA:$path/cursor.parts/SHA256SUMS" > "$state/cursor.parts/SHA256SUMS"
+      local part
+      while IFS= read -r part; do
+        [[ $part =~ ^part-[0-9]{8}$ ]] || return 1
+        git show "$PROGRESS_SHA:$path/cursor.parts/$part" > "$state/cursor.parts/$part"
+      done < <(git ls-tree --name-only "$PROGRESS_SHA:$path/cursor.parts" | grep '^part-')
+      (cd "$state/cursor.parts" && sha256sum --strict -c SHA256SUMS >&2 && cat part-* | gzip -dc) > "$state/cursor.json"
+    elif git cat-file -e "$PROGRESS_SHA:$path/cursor.json.gz" 2>/dev/null; then
       git show "$PROGRESS_SHA:$path/cursor.json.gz" | gzip -dc > "$state/cursor.json"
     fi
   fi

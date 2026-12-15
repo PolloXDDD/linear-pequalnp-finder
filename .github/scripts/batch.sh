@@ -25,7 +25,9 @@ mkdir -p "$run" "$live"
 for f in cursor.json explore.json found.json; do
   if [[ -f "$run/$f" ]]; then cp "$run/$f" "$live/$f"; fi
 done
-if [[ -f "$run/cursor.json.gz" ]]; then
+if [[ -d "$run/cursor.parts" ]]; then
+  (cd "$run/cursor.parts" && sha256sum --strict -c SHA256SUMS >&2 && cat part-* | gzip -dc) > "$live/cursor.json"
+elif [[ -f "$run/cursor.json.gz" ]]; then
   gzip -dc -- "$run/cursor.json.gz" > "$live/cursor.json"
 fi
 git -C "$progress" config user.name 'github-actions[bot]'
@@ -38,9 +40,13 @@ publish() {
     if [[ -f "$live/$f" ]]; then cp "$live/$f" "$run/$f"; fi
   done
   if [[ -f "$live/cursor.json" ]]; then
-    gzip -n -c -- "$live/cursor.json" > "$run/cursor.json.gz.tmp"
-    mv "$run/cursor.json.gz.tmp" "$run/cursor.json.gz"
-    rm -f -- "$run/cursor.json"
+    local staging
+    staging=$(mktemp -d "$RUNNER_TEMP/cursor-parts.XXXXXXXX")
+    gzip -n -c -- "$live/cursor.json" | split -b 25000000 -d -a 8 - "$staging/part-"
+    (cd "$staging" && sha256sum part-* > SHA256SUMS)
+    rm -rf -- "$run/cursor.parts"
+    mv "$staging" "$run/cursor.parts"
+    rm -f -- "$run/cursor.json" "$run/cursor.json.gz"
   fi
   git -C "$progress" add -- FORMAT "runs/$version"
   if git -C "$progress" diff --cached --quiet; then return 0; fi

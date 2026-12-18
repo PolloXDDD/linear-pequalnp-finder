@@ -30,6 +30,16 @@ enum class Status { done, infinite, invalid };
 // only the writes at its final head position affect the next branch.
 bool never_leaves_loop(const char* ops, unsigned open, unsigned close,
                        unsigned value, const SliceResult& state) {
+    // [>[]+] and its left-moving/decrement variants.
+    // After the taken branch, each iteration steps into a new blank cell,
+    // skips the empty inner loop, and writes a nonzero byte there. The
+    // write boundary moves with the head, so the outer branch stays taken.
+    if (close - open == 5 && (ops[open + 1] == '>' || ops[open + 1] == '<') &&
+        ops[open + 2] == '[' && ops[open + 3] == ']' &&
+        (ops[open + 4] == '+' || ops[open + 4] == '-')) {
+        return ops[open + 1] == '>' ? state.offset + 1 > state.last_write
+                                    : state.offset - 1 < state.first_write;
+    }
     int drift = 0;
     for (unsigned i = open + 1; i < close; ++i) {
         if (ops[i] == '[' || ops[i] == ']') return false;

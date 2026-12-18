@@ -8,6 +8,7 @@ The copyright and permission notice are in licenses/polylog-universal-search.txt
 import argparse
 from dataclasses import asdict, dataclass, field
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,13 @@ ALPHABET = "><+-.,[]"
 VM_CHUNK = 4096
 TICKET_CHUNK = 256
 SCHEMA = 1
+
+# The checksum-verified v1 cursor in levin-progress at cae124c. Decoding
+# its 81,626,112-cell JSON tape into Python dicts can exhaust hosted runners.
+LEGACY_LOOP_SIZE = 1_050_028_509
+LEGACY_LOOP_SHA256 = "d96f3c398d21f6c7e9a85277027887ceaaf8039c523c27bbba3e878086f04d7a"
+LEGACY_LOOP_PHASE = 80
+LEGACY_LOOP_INDEX = 55_774_678
 
 
 def code_length(index):
@@ -120,6 +128,26 @@ class Cursor:
             self.index = 0
 
 
+def read_cursor(path, native):
+    if native is not None and path.stat().st_size == LEGACY_LOOP_SIZE:
+        digest = hashlib.sha256()
+        with path.open("rb") as file:
+            for block in iter(lambda: file.read(1 << 20), b""):
+                digest.update(block)
+        if digest.hexdigest() == LEGACY_LOOP_SHA256:
+            # The replacement starts on the same ticket, with its counters
+            # intact. Drop only the VM tape, and only if the native probe
+            # establishes that the ticket cannot emit a completed candidate.
+            if native.skip(LEGACY_LOOP_PHASE, LEGACY_LOOP_INDEX, 1) != 1:
+                raise RuntimeError("native probe did not recognize the saved nonhalting loop")
+            return Cursor(phase=LEGACY_LOOP_PHASE, index=LEGACY_LOOP_INDEX, wall_timeouts=2)
+
+    saved = json.loads(path.read_text())
+    if set(saved) != set(Cursor.__dataclass_fields__):
+        raise ValueError("incomplete or unsupported cursor")
+    return Cursor(**saved)
+
+
 def write_json(path, obj):
     tmp = path.with_suffix(".tmp")
     with tmp.open("w", encoding="utf8") as file:
@@ -189,10 +217,7 @@ def search(directory, steps, seconds, native=None):
         print(f"Lean verified the saved certificate in {witness}")
         return
     if state.exists():
-        saved = json.loads(state.read_text())
-        if set(saved) != set(Cursor.__dataclass_fields__):
-            raise ValueError("incomplete or unsupported cursor")
-        cursor = Cursor(**saved)
+        cursor = read_cursor(state, native)
     else:
         cursor = Cursor()
     if (cursor.schema != SCHEMA or cursor.phase < 1

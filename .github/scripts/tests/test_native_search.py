@@ -1,5 +1,6 @@
 """Run the optimized scheduler and VM against the Python reference."""
 
+import hashlib
 import json
 from pathlib import Path
 import random
@@ -129,6 +130,39 @@ class NativeSearchTests(unittest.TestCase):
         # The scanner must return it to the resumable interpreter.
         slow = index(generator("-[>-[.-]<-]"))
         self.assertEqual(self.native.skip(120, slow, 1), 0)
+
+    def test_traveling_nested_loop_is_proven_nonhalting(self):
+        self.assertEqual(index(generator("+.[>[]+]")), search.LEGACY_LOOP_INDEX)
+        for program in ("+.[>[]+]", "-.[<[]-]"):
+            with self.subTest(program=program):
+                self.assertEqual(self.native.skip(80, index(generator(program)), 1), 1)
+
+    def test_matching_legacy_checkpoint_resumes_without_loading_the_tape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            state = path / "cursor.json"
+            old = b"synthetic fixture representing the historical large checkpoint"
+            state.write_bytes(old)
+            with patch.object(search, "LEGACY_LOOP_SIZE", len(old)), patch.object(
+                    search, "LEGACY_LOOP_SHA256", hashlib.sha256(old).hexdigest()):
+                with patch.object(self.native, "skip", return_value=0):
+                    with self.assertRaisesRegex(RuntimeError, "did not recognize"):
+                        search.search(path, 1, None, self.native)
+                self.assertEqual(state.read_bytes(), old)
+                with patch("search.verify") as verify:
+                    search.search(path, 1, None, self.native)
+                    verify.assert_not_called()
+            saved = json.loads(state.read_text())
+            self.assertEqual(saved, search.asdict(search.Cursor(
+                phase=80, index=search.LEGACY_LOOP_INDEX + 1, wall_timeouts=2)))
+
+    def test_same_size_other_checkpoint_is_not_migrated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "cursor.json"
+            cursor = search.Cursor(phase=80, index=100)
+            search.write_json(state, search.asdict(cursor))
+            with patch.object(search, "LEGACY_LOOP_SIZE", state.stat().st_size):
+                self.assertEqual(search.read_cursor(state, self.native), cursor)
 
     def test_native_failure_preserves_durable_cursor(self):
         with tempfile.TemporaryDirectory() as tmp:

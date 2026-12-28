@@ -5,9 +5,9 @@
 
 Hasta esta instantánea, la búsqueda de esta versión sigue sin certificado.
 
-- Búsqueda de Levin en la fase **80**, índice **84277099231**.
-- El explorador de máquinas multicinta seguirá en el índice **9318129729536**.
-- Último punto de guardado el 2026-12-28 20:03:51 UTC. [Abrir la instantánea](https://github.com/PolloXDDD/linear-pequalnp-finder/tree/918c875eed30ab9607df250e4f3d5232885cb3c4/runs/b7bd68ecc531279809dd00745d10d6419f22079990408b7dc88cbaad88002b77)
+- Búsqueda de Levin en la fase **80**, índice **201633038559**.
+- El explorador de máquinas multicinta seguirá en el índice **9416679096320**.
+- Último punto de guardado el 2026-12-28 20:33:51 UTC. [Abrir la instantánea](https://github.com/PolloXDDD/linear-pequalnp-finder/tree/47aebd062ff3b85bc0287c7bfe08bbfa2fffb257/runs/b7bd68ecc531279809dd00745d10d6419f22079990408b7dc88cbaad88002b77)
 
 <!-- sat-search-status:end -->
 

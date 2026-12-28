@@ -16,4 +16,11 @@ fi
 if [[ $version == 11314a3c20d29670add87c126cc701f0b8f1a372fe37eb503fcb737858e52c38 ]]; then
   version=b7bd68ecc531279809dd00745d10d6419f22079990408b7dc88cbaad88002b77
 fi
+
+# The byte-page storage upgrade changes representation only. It reads the
+# original v1 cursor and preserves the exact scheduler, VM and verifier.
+# Alias this tested tree (not arbitrary future code) to the existing progress.
+if [[ $version == f80c691897acbd3c2f13a84425295866593ab60256ff230e0bd68bbac5e2abf8 ]]; then
+  version=b7bd68ecc531279809dd00745d10d6419f22079990408b7dc88cbaad88002b77
+fi
 echo "$version"

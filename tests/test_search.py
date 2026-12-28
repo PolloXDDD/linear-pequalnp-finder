@@ -32,8 +32,11 @@ class GenerationTests(unittest.TestCase):
         compiled, jumps = search.compile_generator(code[1:])
         vm = search.Execution()
         vm.advance(compiled, jumps, 9)
-        saved = json.loads(json.dumps(search.asdict(vm)))
-        self.assertIn("-1", saved["cells"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "vm.json"
+            search.write_json(path, search.snapshot(vm))
+            saved = json.loads(path.read_text())
+        self.assertEqual(search.Execution.restore(saved).cells.get(-1), vm.cells.get(-1))
         cursor = search.Cursor(index=index_of(code), execution=saved)
         resumed = search.generate(cursor, 100, None, lambda vm: None)
         fresh = search.generate(search.Cursor(index=index_of(code)), 100, None, lambda vm: None)
@@ -71,7 +74,7 @@ class PersistenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             state = directory / "cursor.json"
-            search.write_json(state, search.asdict(search.Cursor(phase=3, index=1)))
+            search.write_json(state, search.snapshot(search.Cursor(phase=3, index=1)))
             with patch("search.verify", side_effect=subprocess.TimeoutExpired("checkcert", 1)):
                 search.search(directory, 1, None)
                 self.assertTrue(json.loads(state.read_text())["kernel_retry"])
@@ -84,7 +87,7 @@ class PersistenceTests(unittest.TestCase):
     def test_only_verifier_can_publish_and_recheck(self, _shape):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
-            search.write_json(directory / "cursor.json", search.asdict(search.Cursor(phase=3, index=1)))
+            search.write_json(directory / "cursor.json", search.snapshot(search.Cursor(phase=3, index=1)))
             with patch("search.verify", return_value="decoded test value") as check:
                 search.search(directory, 1, None)
                 found = json.loads((directory / "found.json").read_text())

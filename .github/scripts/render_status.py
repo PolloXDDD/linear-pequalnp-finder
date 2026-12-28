@@ -9,6 +9,10 @@ import subprocess
 import sys
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from compact_tape import read_cursor_record
+
+
 START = "<!-- sat-search-status:start -->"
 END = "<!-- sat-search-status:end -->"
 SHA = r"[0-9a-f]{40}"
@@ -20,7 +24,8 @@ def read_state(path):
         raise ValueError(f"Se esperaba un archivo de datos: {path}")
     if not path.exists():
         return None
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = (read_cursor_record(path, metadata_only=True) if path.name == "cursor.json"
+            else json.loads(path.read_text(encoding="utf-8")))
     if not isinstance(data, dict):
         raise ValueError(f"Estado JSON incorrecto: {path}")
     return data

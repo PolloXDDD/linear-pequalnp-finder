@@ -43,9 +43,12 @@ class NativeSearchTests(unittest.TestCase):
             compiled = self.native.prepare(ops, jumps)
             start = 10**100 * rng.choice([-1, 1])
             initial = search.Execution(pointer=start, cells={start - 3: 255, start + 2: 50})
-            saved = json.dumps(search.asdict(initial))
-            reference = search.Execution.restore(json.loads(saved))
-            native = search.Execution.restore(json.loads(saved))
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "vm.json"
+                search.write_json(path, search.snapshot(initial))
+                saved = json.loads(path.read_text())
+            reference = search.Execution.restore(saved)
+            native = search.Execution.restore(saved)
             with self.subTest(program=program, start=start):
                 for i in range(12):
                     count = [1, 7, 8, 113][i % 4]
@@ -62,15 +65,18 @@ class NativeSearchTests(unittest.TestCase):
                            for cursor, runtime in zip(cursors, [None, self.native])]
                 self.assertEqual(results[0], results[1])
                 self.assertTrue(results[0][2])
-                saved = [json.dumps(search.asdict(cursor)) for cursor in cursors]
-                self.assertEqual(saved[0], saved[1])
-                cursors = [search.Cursor(**json.loads(x)) for x in saved]
+                with tempfile.TemporaryDirectory() as tmp:
+                    paths = [Path(tmp) / f"{i}.json" for i in range(2)]
+                    for path, cursor in zip(paths, cursors):
+                        search.write_json(path, search.snapshot(cursor))
+                    self.assertEqual(paths[0].read_bytes(), paths[1].read_bytes())
+                    cursors = [search.read_cursor(path, None) for path in paths]
             self.assertEqual(search.generate(cursors[0], 100, None, lambda _: None),
                              search.generate(cursors[1], 100, None, lambda _: None, self.native))
 
     def _batch(self, path, phase, start, batches, runtime):
         state = path / "cursor.json"
-        search.write_json(state, search.asdict(search.Cursor(phase=phase, index=start)))
+        search.write_json(state, search.snapshot(search.Cursor(phase=phase, index=start)))
         calls = []
 
         def reject(bits, remaining, deadline):
@@ -109,7 +115,7 @@ class NativeSearchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             state = path / "cursor.json"
-            search.write_json(state, search.asdict(search.Cursor(phase=phase, index=target - 5)))
+            search.write_json(state, search.snapshot(search.Cursor(phase=phase, index=target - 5)))
             with patch("search.verify", side_effect=subprocess.TimeoutExpired("checkcert", 1)) as verify:
                 search.search(path, 6, None, self.native)
             verify.assert_called_once()
@@ -153,14 +159,14 @@ class NativeSearchTests(unittest.TestCase):
                     search.search(path, 1, None, self.native)
                     verify.assert_not_called()
             saved = json.loads(state.read_text())
-            self.assertEqual(saved, search.asdict(search.Cursor(
+            self.assertEqual(saved, search.snapshot(search.Cursor(
                 phase=80, index=search.LEGACY_LOOP_INDEX + 1, wall_timeouts=2)))
 
     def test_same_size_other_checkpoint_is_not_migrated(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp) / "cursor.json"
             cursor = search.Cursor(phase=80, index=100)
-            search.write_json(state, search.asdict(cursor))
+            search.write_json(state, search.snapshot(cursor))
             with patch.object(search, "LEGACY_LOOP_SIZE", state.stat().st_size):
                 self.assertEqual(search.read_cursor(state, self.native), cursor)
 
@@ -168,7 +174,7 @@ class NativeSearchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
             state = path / "cursor.json"
-            search.write_json(state, search.asdict(search.Cursor(phase=10, index=6)))
+            search.write_json(state, search.snapshot(search.Cursor(phase=10, index=6)))
             before = state.read_bytes()
             with patch.object(self.native, "_skip", return_value=1000):
                 with self.assertRaisesRegex(RuntimeError, "invalid ticket count"):
@@ -182,8 +188,8 @@ class NativeSearchTests(unittest.TestCase):
             path = Path(tmp)
             vm = search.Execution(pc=2, cells={0: 1}, spent=605798400)
             ticket = index(generator("+[]"))
-            cursor = search.Cursor(phase=53, index=ticket, execution=search.asdict(vm))
-            search.write_json(path / "cursor.json", search.asdict(cursor))
+            cursor = search.Cursor(phase=53, index=ticket, execution=search.snapshot(vm))
+            search.write_json(path / "cursor.json", search.snapshot(cursor))
             with patch.object(self.native, "prepare", side_effect=AssertionError):
                 search.search(path, 1, None, self.native)
             saved = json.loads((path / "cursor.json").read_text())

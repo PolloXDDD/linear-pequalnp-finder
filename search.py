@@ -6,7 +6,7 @@ The copyright and permission notice are in licenses/polylog-universal-search.txt
 """
 
 import argparse
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field, fields
 import fcntl
 import hashlib
 import json
@@ -17,6 +17,7 @@ import sys
 import time
 
 from proofshape import may_be_candidate
+from compact_tape import ByteTape, dump, read_cursor_record, restore_output
 
 
 ROOT = Path(__file__).resolve().parent
@@ -74,16 +75,20 @@ def compile_generator(bits):
 class Execution:
     pc: int = 0
     pointer: int = 0
-    cells: dict = field(default_factory=dict)
-    output: list = field(default_factory=list)
+    cells: ByteTape = field(default_factory=ByteTape)
+    output: bytearray = field(default_factory=bytearray)
     spent: int = 0
+
+    def __post_init__(self):
+        self.cells = ByteTape.restore(self.cells)
+        self.output = restore_output(self.output)
 
     @classmethod
     def restore(cls, saved):
         if saved is None:
             return cls()
-        # JSON object keys are strings even for tape positions.
-        return cls(**{**saved, "cells": {int(k): v for k, v in saved["cells"].items()}})
+        # The streaming reader already owns the tape; resume without a copy.
+        return cls(**saved)
 
     def advance(self, program, jumps, count):
         for _ in range(count):
@@ -103,7 +108,7 @@ class Execution:
                 else:
                     self.cells.pop(self.pointer, None)
             elif cmd == ".":
-                self.output.append("1" if value % 2 else "0")
+                self.output.append(49 if value % 2 else 48)
             elif (cmd == "[" and value == 0) or (cmd == "]" and value != 0):
                 self.pc = jumps[self.pc]
             self.pc += 1
@@ -128,6 +133,12 @@ class Cursor:
             self.index = 0
 
 
+def snapshot(value):
+    # Checkpoint serialization is synchronous and atomic; hold references to
+    # the live tape and output rather than deep-copying large VM state.
+    return {f.name: getattr(value, f.name) for f in fields(value)}
+
+
 def read_cursor(path, native):
     if native is not None and path.stat().st_size == LEGACY_LOOP_SIZE:
         digest = hashlib.sha256()
@@ -142,7 +153,7 @@ def read_cursor(path, native):
                 raise RuntimeError("native probe did not recognize the saved nonhalting loop")
             return Cursor(phase=LEGACY_LOOP_PHASE, index=LEGACY_LOOP_INDEX, wall_timeouts=2)
 
-    saved = json.loads(path.read_text())
+    saved = read_cursor_record(path)
     if set(saved) != set(Cursor.__dataclass_fields__):
         raise ValueError("incomplete or unsupported cursor")
     return Cursor(**saved)
@@ -151,7 +162,7 @@ def read_cursor(path, native):
 def write_json(path, obj):
     tmp = path.with_suffix(".tmp")
     with tmp.open("w", encoding="utf8") as file:
-        json.dump(obj, file, separators=(",", ":"))
+        dump(obj, file)
         file.write("\n")
         file.flush()
         os.fsync(file.fileno())
@@ -195,15 +206,15 @@ def generate(cursor, allowance, deadline, checkpoint, native=None):
         else:
             compiled_vm.advance(vm, count)
         if deadline is not None and time.monotonic() >= deadline:
-            cursor.execution = asdict(vm)
+            cursor.execution = snapshot(vm)
             return None, 0, True
         checkpoint(vm)
     if vm.pc < len(program):
         return None, 0, False
     # Retain finished generator state if an external timeout interrupts verification.
     if vm.output:
-        cursor.execution = asdict(vm)
-    return "".join(vm.output), allowance - vm.spent, False
+        cursor.execution = snapshot(vm)
+    return vm.output.decode("ascii"), allowance - vm.spent, False
 
 
 def search(directory, steps, seconds, native=None):
@@ -229,8 +240,8 @@ def search(directory, steps, seconds, native=None):
         nonlocal last_save
         if time.monotonic() - last_save >= 5:
             if vm is not None:
-                cursor.execution = asdict(vm)
-            write_json(state, asdict(cursor))
+                cursor.execution = snapshot(vm)
+            write_json(state, snapshot(cursor))
             last_save = time.monotonic()
 
     completed = 0
@@ -253,7 +264,7 @@ def search(directory, steps, seconds, native=None):
             break
         if bits is not None and remaining > 0 and may_be_candidate(bits):
             # Even an infrastructure failure must leave this ticket replayable.
-            write_json(state, asdict(cursor))
+            write_json(state, snapshot(cursor))
             try:
                 accepted = verify(bits, remaining, deadline)
             except subprocess.TimeoutExpired:
@@ -274,7 +285,7 @@ def search(directory, steps, seconds, native=None):
         completed += 1
         cursor.advance()
         checkpoint()
-    write_json(state, asdict(cursor))
+    write_json(state, snapshot(cursor))
     print(f"Completed {completed} tickets. Next phase {cursor.phase}, index {cursor.index}. "
           f"External checker timeouts so far: {cursor.wall_timeouts}.")
 

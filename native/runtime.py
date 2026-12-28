@@ -3,6 +3,8 @@
 import ctypes
 from pathlib import Path
 
+from compact_tape import ByteTape
+
 
 LIBRARY = Path(__file__).resolve().parents[1] / ".lake/build/lib/liblevin.so"
 UINT64_MAX = (1 << 64) - 1
@@ -57,17 +59,12 @@ class _Program:
     def advance(self, vm, count):
         if not 0 < count <= MAX_SLICE:
             raise ValueError("native VM slice size is out of range")
-        tape = (ctypes.c_uint8 * (2 * count + 1))()
-        output = ctypes.create_string_buffer(count)
         origin = vm.pointer
-        if len(vm.cells) < len(tape):
-            for pos, value in vm.cells.items():
-                offset = pos - origin
-                if -count <= offset <= count:
-                    tape[count + offset] = value
-        else:
-            for i in range(len(tape)):
-                tape[i] = vm.cells.get(origin + i - count, 0)
+        if not isinstance(vm.cells, ByteTape):
+            raise TypeError("VM tape must use the compact representation")
+        window = vm.cells.window(origin - count, 2 * count + 1)
+        tape = (ctypes.c_uint8 * len(window)).from_buffer(window)
+        output = ctypes.create_string_buffer(count)
         result = _SliceResult()
         ok = self._slice(self._ops, self._jumps, len(self._ops), vm.pc, count,
                          tape, output, ctypes.byref(result))
@@ -82,14 +79,11 @@ class _Program:
             raise RuntimeError("native VM emitted a non-binary result")
         # The coordinate window is relative, even for an arbitrary-precision head.
         # Commit changes only after the complete native result passes validation.
-        for offset in range(result.first_write, result.last_write + 1):
-            pos = origin + offset
-            value = tape[count + offset]
-            if value:
-                vm.cells[pos] = value
-            else:
-                vm.cells.pop(pos, None)
-        vm.output.extend(produced.decode("ascii"))
+        if result.first_write <= result.last_write:
+            begin = count + result.first_write
+            end = count + result.last_write + 1
+            vm.cells.replace_window(origin + result.first_write, window[begin:end])
+        vm.output.extend(produced)
         vm.pointer += result.offset
         vm.spent += result.spent
         vm.pc = result.pc
